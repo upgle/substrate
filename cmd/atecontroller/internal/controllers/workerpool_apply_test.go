@@ -17,6 +17,7 @@ package controllers
 import (
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -334,24 +335,29 @@ func TestSandboxClassToleration(t *testing.T) {
 	}
 }
 
-// TestMicroVMPodShape asserts the micro-VM sandbox class requests the host
-// devices as extended resources (served by atelet's device plugin) and
-// bind-mounts the tun device; other classes get none of it. Placement comes
-// from the device request, so no nodeSelector is added.
-func TestMicroVMPodShape(t *testing.T) {
+// Both KVM users need the device plugin. Only microVM workers need tun.
+func TestWorkerPodDevices(t *testing.T) {
 	tests := []struct {
-		name        string
-		class       atev1.SandboxClass
-		wantMicroVM bool
+		name     string
+		class    atev1.SandboxClass
+		platform *string
+		wantKVM  bool
+		wantTun  bool
 	}{
-		{"gvisor default", "", false},
-		{"gvisor explicit", atev1.SandboxClassGvisor, false},
-		{"microvm", atev1.SandboxClassMicroVM, true},
+		{"gvisor default", "", nil, false, false},
+		{"gvisor explicit", atev1.SandboxClassGvisor, nil, false, false},
+		{"gvisor systrap", atev1.SandboxClassGvisor, ptr.To("systrap"), false, false},
+		{"gvisor kvm", atev1.SandboxClassGvisor, ptr.To("kvm"), true, false},
+		{"microvm", atev1.SandboxClassMicroVM, nil, true, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			wp := testWorkerPoolApplyConfig(nil)
-			wp.Spec.SandboxClasses = []atev1.WorkerPoolSandboxClass{{Name: tt.class}}
+			wp := testWorkerPoolApplyConfig(&atev1.WorkerPoolPodTemplate{
+				Resources: &corev1.ResourceRequirements{Limits: corev1.ResourceList{
+					corev1.ResourceMemory: resource.MustParse("2Gi"),
+				}},
+			})
+			wp.Spec.SandboxClasses = []atev1.WorkerPoolSandboxClass{{Name: tt.class, Platform: tt.platform}}
 			ps := buildDeploymentApplyConfig(wp, workerOTelSettings{}, WorkerPprofSettings{}, installdefaults.SystemNamespace, installdefaults.AteletServiceAccount, installdefaults.RouterServiceAccount, egresspolicy.DNSEgressPolicyEnforceInAtunnel, nil).Spec.Template.Spec
 
 			// /dev/kvm must come from the device plugin, never a hostPath: a
@@ -382,16 +388,15 @@ func TestMicroVMPodShape(t *testing.T) {
 				t.Errorf("%s is a pod volume but the worker container does not mount it", tunDevicePath)
 			}
 
-			hasDeviceRequest := true
-			for _, name := range []string{deviceplugin.ResourceKVM} {
-				qty, ok := deviceLimit(ps.Containers[0], name)
-				if !ok {
-					hasDeviceRequest = false
-					continue
-				}
-				if qty != "1" {
-					t.Errorf("%s limit = %s, want 1", name, qty)
-				}
+			qty, hasDeviceRequest := deviceLimit(ps.Containers[0], deviceplugin.ResourceKVM)
+			if hasDeviceRequest && qty != "1" {
+				t.Errorf("KVM limit = %s, want 1", qty)
+			}
+			if _, ok := wp.Spec.Template.Resources.Limits[deviceplugin.ResourceKVM]; ok {
+				t.Error("rendering the worker mutated the pool's resource limits")
+			}
+			if got, _ := deviceLimit(ps.Containers[0], string(corev1.ResourceMemory)); got != "2Gi" {
+				t.Errorf("memory limit = %s, want 2Gi", got)
 			}
 
 			// The device request handles placement, so the class must not also
@@ -400,9 +405,11 @@ func TestMicroVMPodShape(t *testing.T) {
 			if _, hasSelector := ps.NodeSelector[sandboxClassTaintKey]; hasSelector {
 				t.Errorf("nodeSelector on %s should be gone; placement comes from the device request", sandboxClassTaintKey)
 			}
-			if hasDeviceRequest != tt.wantMicroVM || hasTunMount != tt.wantMicroVM {
-				t.Errorf("microvm shape: deviceRequest=%v tunMount=%v, want both %v",
-					hasDeviceRequest, hasTunMount, tt.wantMicroVM)
+			if hasDeviceRequest != tt.wantKVM || hasTunMount != tt.wantTun {
+				t.Errorf("got KVM=%v, tun=%v, want KVM=%v, tun=%v", hasDeviceRequest, hasTunMount, tt.wantKVM, tt.wantTun)
+			}
+			if got := slices.Contains(ps.Containers[0].Args, "--platform=kvm"); got != (tt.wantKVM && !tt.wantTun) {
+				t.Errorf("unexpected worker args: %v", ps.Containers[0].Args)
 			}
 		})
 	}
@@ -1268,9 +1275,9 @@ func TestBuildDeploymentPreview(t *testing.T) {
 	}
 
 	t.Run("unsorted", func(t *testing.T) {
-		in := []string{"Phony", "Fake"}
+		in := []string{"Phony", string(preview.GateGVisorKVMPlatform), "Fake"}
 		check(t, in, []string{"--preview=Fake,Phony"})
-		if diff := cmp.Diff([]string{"Phony", "Fake"}, in); diff != "" {
+		if diff := cmp.Diff([]string{"Phony", string(preview.GateGVisorKVMPlatform), "Fake"}, in); diff != "" {
 			t.Errorf("input slice mutated (-want +got):\n%s", diff)
 		}
 	})

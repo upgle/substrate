@@ -75,6 +75,9 @@ const (
 	// GateExternalVolumes controls whether external volumes are supported.
 	GateExternalVolumes Gate = "ExternalVolumes"
 
+	// GateGVisorKVMPlatform allows new gVisor worker pools to use KVM.
+	GateGVisorKVMPlatform Gate = "GVisorKVMPlatform"
+
 	// GateGoldenEgressPolicy controls configuring a golden actor's egress policy on its template.
 	GateGoldenEgressPolicy Gate = "GoldenEgressPolicy"
 
@@ -120,6 +123,13 @@ var realGates = map[Gate]GateInfo{
 		Docs: []DocLink{
 			{Title: "CSI Volumes", Path: "../guides/csi-volumes.md"},
 			{Title: "Deploying CSI Drivers", Path: "../guides/csi-deployment.md"},
+		},
+	},
+	GateGVisorKVMPlatform: {
+		IntroducedIn: "v1.2",
+		Description:  "Allows new gVisor WorkerPools to select the KVM platform with `spec.sandboxClasses[].platform: kvm`.",
+		Docs: []DocLink{
+			{Title: "gVisor platform", Path: "sandbox-classes.md#gvisor-platform"},
 		},
 	},
 	GateGoldenEgressPolicy: {

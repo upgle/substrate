@@ -113,9 +113,24 @@ spec:
                       - gvisor
                       - microvm
                       type: string
+                    platform:
+                      description: |-
+                        platform selects the gVisor execution platform. Defaults to systrap.
+                        kvm requires the GVisorKVMPlatform preview gate and a node with /dev/kvm.
+                        Create a separate pool to change platforms.
+                      enum:
+                      - systrap
+                      - kvm
+                      type: string
                   required:
                   - name
                   type: object
+                  x-kubernetes-validations:
+                  - message: platform is only valid for gvisor
+                    rule: '!has(self.platform) || self.name == ''gvisor'''
+                  - message: the gVisor platform is immutable
+                    rule: (has(self.platform) && self.platform == 'kvm') == (has(oldSelf.platform)
+                      && oldSelf.platform == 'kvm')
                 maxItems: 1
                 minItems: 1
                 type: array

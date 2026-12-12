@@ -358,6 +358,9 @@ func TestReconcilerSync(t *testing.T) {
 	workerAttrs := sandboxruntimes.Attributes{hardware.AttrActorIPFamilies: "ipv4,ipv6"}
 	reqV1 := buildRuntimesRequest(epoch, &v1.SandboxClasses[0], workerAttrs, nil)
 	reqV2 := buildRuntimesRequest(epoch, &v2.SandboxClasses[0], workerAttrs, nil)
+	reqKVM := proto.CloneOf(reqV2)
+	reqKVM.SandboxClasses[0].DefaultRuntime.Version.SchemaVersion = hardware.SchemaVersionGVisorKVM
+	reqKVM.SandboxClasses[0].RestorableRuntimes[0].Version.SchemaVersion = hardware.SchemaVersionGVisorKVM
 	caps := []string{"cap-a-v1", "cap-b-v1"}
 	reqV1WithCaps := buildRuntimesRequest(epoch, &v1.SandboxClasses[0], workerAttrs, caps)
 
@@ -365,6 +368,7 @@ func TestReconcilerSync(t *testing.T) {
 		name           string
 		setupFile      func(t *testing.T, path string)
 		capabilities   []string
+		schemaVersion  string
 		registered     *ateletpb.SetWorkerSandboxRuntimesRequest
 		registerErr    error
 		wantRetry      bool
@@ -477,6 +481,17 @@ func TestReconcilerSync(t *testing.T) {
 			wantRegistered: reqV1,
 		},
 		{
+			name: "KVM worker reports its schema for default and restorable runtimes",
+			setupFile: func(t *testing.T, path string) {
+				if _, err := sandboxruntimes.Write(path, v2); err != nil {
+					t.Fatal(err)
+				}
+			},
+			schemaVersion:  hardware.SchemaVersionGVisorKVM,
+			wantCalls:      []*ateletpb.SetWorkerSandboxRuntimesRequest{reqKVM},
+			wantRegistered: reqKVM,
+		},
+		{
 			name: "updated file registers new default and restorable runtimes",
 			setupFile: func(t *testing.T, path string) {
 				if _, err := sandboxruntimes.Write(path, v2); err != nil {
@@ -496,7 +511,13 @@ func TestReconcilerSync(t *testing.T) {
 
 			var calls []*ateletpb.SetWorkerSandboxRuntimesRequest
 			r := newReconciler(
-				ReportConfig{SandboxClass: "gvisor", RuntimesFile: path, RuntimeAttributes: workerAttrs, Capabilities: tc.capabilities},
+				ReportConfig{
+					SandboxClass:         "gvisor",
+					RuntimesFile:         path,
+					RuntimeAttributes:    workerAttrs,
+					RuntimeSchemaVersion: tc.schemaVersion,
+					Capabilities:         tc.capabilities,
+				},
 				epoch,
 				func() (*sandboxruntimes.File, error) { return sandboxruntimes.Read(path) },
 				func(_ context.Context, req *ateletpb.SetWorkerSandboxRuntimesRequest) error {

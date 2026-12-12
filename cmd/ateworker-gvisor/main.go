@@ -51,6 +51,7 @@ import (
 	"go.ate.dev/substrate/internal/ateworkervalidation"
 	"go.ate.dev/substrate/internal/atunnel"
 	"go.ate.dev/substrate/internal/bootid"
+	"go.ate.dev/substrate/internal/hardware"
 	"go.ate.dev/substrate/internal/imagecache"
 	"go.ate.dev/substrate/internal/nodepath"
 	"go.ate.dev/substrate/internal/ocispec"
@@ -93,6 +94,31 @@ func checkCoreTagsSupported() bool {
 	}
 }
 
+func checkPlatform(platform, kvmPath string) error {
+	switch platform {
+	case "systrap":
+		return nil
+	case "kvm":
+		f, err := os.OpenFile(kvmPath, os.O_RDWR, 0)
+		if err != nil {
+			return fmt.Errorf("--platform=kvm requires read-write access to %s: %w", kvmPath, err)
+		}
+		defer f.Close()
+		// KVM_GET_API_VERSION is _IO(0xAE, 0x00) in linux/kvm.h.
+		const kvmGetAPIVersion = 0xAE00
+		apiVersion, err := unix.IoctlRetInt(int(f.Fd()), kvmGetAPIVersion)
+		if err != nil {
+			return fmt.Errorf("KVM_GET_API_VERSION on %s: %w", kvmPath, err)
+		}
+		if apiVersion != 12 {
+			return fmt.Errorf("unsupported KVM API version %d on %s, want 12", apiVersion, kvmPath)
+		}
+		return nil
+	default:
+		return fmt.Errorf("--platform must be systrap or kvm, got %q", platform)
+	}
+}
+
 func flagsConfigPath() string {
 	path := "internal_flags.json"
 	if koDataPath := os.Getenv("KO_DATA_PATH"); koDataPath != "" {
@@ -110,6 +136,7 @@ var (
 
 	readinessListenAddress = pflag.String("readiness-listen-address", "0.0.0.0:8080", "Address for the HTTP /readyz and /healthz probes")
 	maxActors              = pflag.Int("max-actors", 1000, "How many actors this worker will host at once")
+	platform               = pflag.String("platform", "systrap", "gVisor execution platform for all actors on this worker (systrap or kvm)")
 	usageSampleInterval    = pflag.Duration("usage-sample-interval", time.Minute, "How often the ateworker samples the resource usage of its actors. Each sample writes an ate.actor.usage_sampled record per actor, and GetActiveWorkloadStats serves the latest.")
 
 	showVersion  = pflag.Bool("version", false, "Print version and exit.")
@@ -175,6 +202,9 @@ func do(ctx context.Context) error {
 	}
 	if *usageSampleInterval < minUsageSampleInterval {
 		return fmt.Errorf("--usage-sample-interval must be at least %v, got %v", minUsageSampleInterval, *usageSampleInterval)
+	}
+	if err := checkPlatform(*platform, "/dev/kvm"); err != nil {
+		return err
 	}
 	bootID, err := bootid.Read(bootid.Path)
 	if err != nil {
@@ -270,7 +300,7 @@ func do(ctx context.Context) error {
 		}
 	}()
 
-	flags, err := newFlagStore(ctx, flagsConfigPath())
+	flags, err := newFlagStore(ctx, flagsConfigPath(), *platform == "kvm")
 	if err != nil {
 		return err
 	}
@@ -347,6 +377,9 @@ func do(ctx context.Context) error {
 		MemoryReservedBytes:  memoryReservedBytes,
 		SandboxClass:         string(atev1.SandboxClassGvisor),
 		RuntimesFile:         nodepath.WorkerSandboxRuntimesPath(*podUID),
+	}
+	if flags.useKVM {
+		reportConfig.RuntimeSchemaVersion = hardware.SchemaVersionGVisorKVM
 	}
 	if reporter, err := register.NewCrashReporter(reportConfig); err != nil {
 		slog.ErrorContext(ctx, "Crashed actors will not be reported", slog.Any("err", err))

@@ -75,8 +75,21 @@ func TestFlagsBuildArgs(t *testing.T) {
 	}
 }
 
+func TestRejectPlatformOverride(t *testing.T) {
+	for _, input := range []string{
+		`{"globalFlags":["--platform=kvm"]}`,
+		`{"globalFlags":["-platform","systrap"]}`,
+		`{"commands":{"restore":{"globalFlags":["-platform=systrap"]}}}`,
+		`{"commands":{"create":{"subcommandFlags":["--platform","kvm"]}}}`,
+	} {
+		if _, err := parseFlagConfig([]byte(input)); err == nil {
+			t.Errorf("parseFlagConfig(%s) accepted a platform override", input)
+		}
+	}
+}
+
 func TestFlagStoreEmptyPath(t *testing.T) {
-	store, err := newFlagStore(t.Context(), "")
+	store, err := newFlagStore(t.Context(), "", false)
 	if err != nil {
 		t.Fatalf("newFlagStore(ctx, \"\") unexpected error: %v", err)
 	}
@@ -130,7 +143,7 @@ func TestFlagStoreWatchAndReload(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
-	store, err := newFlagStore(ctx, cfgPath)
+	store, err := newFlagStore(ctx, cfgPath, true)
 	if err != nil {
 		t.Fatalf("newFlagStore() unexpected error: %v", err)
 	}
@@ -145,6 +158,7 @@ func TestFlagStoreWatchAndReload(t *testing.T) {
 	// Verify initial config loaded from JSON file.
 	gotInitial := r.buildArgs("create", "app")
 	wantInitial := []string{
+		"--platform=kvm",
 		"-global1",
 		"-create-global1",
 		"-root", "/node/actors/test-actor-123/runsc-state",
@@ -187,6 +201,7 @@ func TestFlagStoreWatchAndReload(t *testing.T) {
 
 	gotUpdated := r.buildArgs("create", "app")
 	wantUpdated := []string{
+		"--platform=kvm",
 		"-global1",
 		"-global2",
 		"-create-global1",

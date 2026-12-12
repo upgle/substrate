@@ -53,14 +53,17 @@ type runsc struct {
 // buildArgs constructs the runsc argument vector for command, appending
 // containerName at the end if non-empty:
 //
-//	<combined globalFlags> -root <stateDir> <command> <subcommandFlags> <extraArgs> [<containerName>]
+//	[--platform=kvm] <combined globalFlags> [--enable-core-tags] -root <stateDir> <command> <subcommandFlags> <extraArgs> [<containerName>]
 func (r *runsc) buildArgs(command, containerName string, extraArgs ...string) []string {
 	cfg := r.flags.get()
 	globalFlags := cfg.globalFlags(command)
 	subcommandFlags := cfg.subcommandFlags(command)
 
 	args := make([]string, 0,
-		len(globalFlags)+1+2+1+len(subcommandFlags)+len(extraArgs)+1)
+		1+len(globalFlags)+1+2+1+len(subcommandFlags)+len(extraArgs)+1)
+	if r.flags.useKVM {
+		args = append(args, "--platform=kvm")
+	}
 	args = append(args, globalFlags...)
 	if r.enableCoreTags {
 		args = append(args, "--enable-core-tags")

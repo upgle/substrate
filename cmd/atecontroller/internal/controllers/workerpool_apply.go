@@ -31,6 +31,7 @@ import (
 	"go.ate.dev/substrate/internal/deviceplugin"
 	"go.ate.dev/substrate/internal/installdefaults"
 	"go.ate.dev/substrate/internal/nodepath"
+	"go.ate.dev/substrate/internal/preview"
 	"go.ate.dev/substrate/internal/workercapacity"
 )
 
@@ -163,9 +164,11 @@ func buildDeploymentApplyConfig(wp *atev1.WorkerPool, otel workerOTelSettings, p
 		"--dns-egress-policy="+dnsEgressPolicy,
 	)
 
-	// worker gets preview features when the controller has them. Sort the
-	// gates so the arg is stable and avoids needless rollouts.
-	args = append(args, "--preview="+strings.Join(slices.Sorted(slices.Values(previewGates)), ","))
+	// GVisorKVMPlatform only controls pool creation. Forwarding it would
+	// roll every worker when the operator enables KVM for a new pool.
+	workerGates := slices.Sorted(slices.Values(previewGates))
+	workerGates = slices.DeleteFunc(workerGates, func(g string) bool { return g == string(preview.GateGVisorKVMPlatform) })
+	args = append(args, "--preview="+strings.Join(workerGates, ","))
 
 	containerAC := corev1ac.Container().
 		WithName("worker").
@@ -264,6 +267,10 @@ func buildDeploymentApplyConfig(wp *atev1.WorkerPool, otel workerOTelSettings, p
 
 	applyWorkerPoolPodTemplate(podSpecAC, containerAC, wp.Spec.Template)
 	applySandboxClassToleration(podSpecAC, wp.Spec.DefaultSandboxClass())
+	if wp.Spec.UsesGVisorKVM() {
+		containerAC.WithArgs("--platform=kvm")
+		addDeviceResourceLimits(containerAC, deviceplugin.ResourceKVM)
+	}
 	maybeApplyMicroVMPodShape(podSpecAC, containerAC, wp.Spec.DefaultSandboxClass())
 	podSpecAC.WithContainers(containerAC)
 	podSpecAC.WithTerminationGracePeriodSeconds(workerTerminationGracePeriodSeconds)
@@ -500,9 +507,7 @@ func workerSecurityContext(class atev1.SandboxClass) *corev1ac.SecurityContextAp
 			WithType(corev1.SeccompProfileTypeUnconfined))
 }
 
-// maybeApplyMicroVMPodShape adds the /dev/kvm device and node placement a
-// micro-VM (kata + cloud-hypervisor) worker pool needs, on top of any
-// pod-template settings. No-op unless sandboxClass is the micro-VM class.
+// maybeApplyMicroVMPodShape adds the KVM and tun devices for microVM workers.
 //
 // TODO: this hardcodes one sandbox class's pod requirements in the controller.
 // Consider making it generic so a sandbox class can declare its own pod shape
@@ -604,7 +609,7 @@ func addDeviceResourceLimits(containerAC *corev1ac.ContainerApplyConfiguration, 
 	}
 	limits := corev1.ResourceList{}
 	if containerAC.Resources.Limits != nil {
-		limits = *containerAC.Resources.Limits
+		limits = containerAC.Resources.Limits.DeepCopy()
 	}
 	for _, name := range resourceNames {
 		limits[corev1.ResourceName(name)] = resource.MustParse("1")

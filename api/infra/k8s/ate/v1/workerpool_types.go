@@ -115,6 +115,9 @@ type WorkerPoolSpec struct {
 }
 
 // WorkerPoolSandboxClass is one sandbox runtime family a WorkerPool runs.
+//
+// +kubebuilder:validation:XValidation:rule="!has(self.platform) || self.name == 'gvisor'",message="platform is only valid for gvisor"
+// +kubebuilder:validation:XValidation:rule="(has(self.platform) && self.platform == 'kvm') == (has(oldSelf.platform) && oldSelf.platform == 'kvm')",message="the gVisor platform is immutable"
 type WorkerPoolSandboxClass struct {
 	// name selects the sandbox runtime family, which drives the worker pod
 	// shape (KVM/vhost device mounts and node placement). The concrete binary
@@ -125,6 +128,14 @@ type WorkerPoolSandboxClass struct {
 	// +kubebuilder:validation:Enum=gvisor;microvm
 	Name SandboxClass `json:"name,omitempty"`
 
+	// platform selects the gVisor execution platform. Defaults to systrap.
+	// kvm requires the GVisorKVMPlatform preview gate and a node with /dev/kvm.
+	// Create a separate pool to change platforms.
+	//
+	// +optional
+	// +kubebuilder:validation:Enum=systrap;kvm
+	Platform *string `json:"platform,omitempty"`
+
 	// configRef names a cluster-scoped SandboxConfig for this sandbox class.
 	// The referenced config's SandboxClass must match Name. When omitted, the
 	// pool uses the newest SandboxConfig of this class annotated
@@ -133,6 +144,15 @@ type WorkerPoolSandboxClass struct {
 	//
 	// +optional
 	ConfigRef *SandboxConfigReference `json:"configRef,omitempty"`
+}
+
+// UsesGVisorKVM reports whether the pool requests runsc's KVM platform.
+func (s *WorkerPoolSpec) UsesGVisorKVM() bool {
+	if s.DefaultSandboxClass() != SandboxClassGvisor {
+		return false
+	}
+	platform := s.SandboxClasses[0].Platform
+	return platform != nil && *platform == "kvm"
 }
 
 // SandboxConfigReference names a cluster-scoped SandboxConfig.
@@ -249,6 +269,9 @@ const (
 	// WorkerPoolReasonDefaultConfigNotFound: configRef is omitted and no
 	// SandboxConfig of the class is annotated as the class default.
 	WorkerPoolReasonDefaultConfigNotFound = "DefaultConfigNotFound"
+
+	// WorkerPoolReasonPreviewDisabled indicates a new pool needs a disabled preview gate.
+	WorkerPoolReasonPreviewDisabled = "PreviewDisabled"
 )
 
 // WorkerPool is the Schema for the workerpools API

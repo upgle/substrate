@@ -17,12 +17,40 @@ An [`ActorTemplate`](api-guide.md#2-actortemplate-the-workload-blueprint) select
 | Area | `gvisor` (`ateworker-gvisor`) | `microvm` (`ateworker-microvm`) |
 | :--- | :--- | :--- |
 | Isolation | User-space kernel (`runsc`) | KVM guest ([Kata Containers](https://katacontainers.io/) on [Cloud Hypervisor](https://www.cloudhypervisor.org/)) |
-| Node requirements | Standard Linux node | Linux node with `/dev/kvm`, requested as the `ate.dev/kvm` device resource |
+| Node requirements | Standard Linux node for systrap, or a node with `/dev/kvm` for the [KVM platform](#gvisor-platform) | Linux node with `/dev/kvm`, requested as the `ate.dev/kvm` device resource |
 | Reported CPU count | `max(2, ceil(cpuMillicores / 1000))`, at most the CPUs the sandbox can use | `max(1, ceil(cpuMillicores / 1000))` |
 | CPU limit enforcement | Host cgroup v2 `cpu.max` on the sandbox | Guest vCPU count, plus host cgroup v2 `cpu.max` on the VMM and `virtiofsd` |
 | Minimum `limits.memoryBytes` | None enforced by worker | `128 MiB` (`134217728` bytes) |
 | Per-container limits (`containers[].resources.limits`) | Accepted in the API, ignored at runtime | Enforced via guest cgroups (`cpuMillicores` floored at 10) |
 | `VOLUMES` and `ROOTFS` snapshot format | `runsc` filesystem checkpoint bundles (`fs/`, `rootfs/`) | Tar archives of the host directories |
+
+## gVisor platform
+
+gVisor pools use systrap by default. To try [gVisor's KVM platform](https://gvisor.dev/docs/architecture_guide/platforms/)
+on KVM-capable nodes, enable the [GVisorKVMPlatform preview](preview-gates.md#gvisorkvmplatform)
+on the controller and create a separate WorkerPool with this spec fragment:
+
+```yaml
+spec:
+  sandboxClasses:
+    - name: gvisor
+      platform: kvm
+```
+
+Use a worker image that supports `--platform=kvm`. The controller requests
+one `ate.dev/kvm` device per worker through atelet's device plugin. Workers
+stay Pending if no node advertises the resource. If the worker cannot use
+the device, it fails startup. The actor still runs under `runsc`.
+
+The platform is immutable. With the gate off, new KVM pools report
+`Resolved=False` with reason `PreviewDisabled`. Previously resolved pools
+keep using KVM so they can restore existing actors.
+
+KVM workers report a separate compatibility schema for all runtime versions.
+Only workers on the same platform can restore an actor's memory. If a template
+matches both platforms, the usual [filesystem fallback](api-guide.md#snapshot-storage-layout)
+can still cold-boot an actor on the other platform. Use `workerSelector` to pin
+the template to pools on one platform and build its golden snapshot there.
 
 ## CPU Count and Throttling
 

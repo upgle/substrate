@@ -23,6 +23,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
 )
 
 const gpuResourceName = corev1.ResourceName("nvidia.com/gpu")
@@ -119,6 +120,30 @@ func TestWorkerPoolValidation(t *testing.T) {
 		},
 		wantErr: true,
 		errMsg:  "spec.sandboxClasses[0].name: Unsupported value",
+	}, {
+		name: "gvisor with kvm",
+		mutate: func(wp *WorkerPool) {
+			wp.Spec.SandboxClasses[0].Platform = ptr.To("kvm")
+		},
+	}, {
+		name: "gvisor with systrap",
+		mutate: func(wp *WorkerPool) {
+			wp.Spec.SandboxClasses[0].Platform = ptr.To("systrap")
+		},
+	}, {
+		name: "unknown gvisor platform",
+		mutate: func(wp *WorkerPool) {
+			wp.Spec.SandboxClasses[0].Platform = ptr.To("auto")
+		},
+		wantErr: true,
+		errMsg:  "spec.sandboxClasses[0].platform: Unsupported value",
+	}, {
+		name: "platform on microvm",
+		mutate: func(wp *WorkerPool) {
+			wp.Spec.SandboxClasses[0] = WorkerPoolSandboxClass{Name: SandboxClassMicroVM, Platform: ptr.To("kvm")}
+		},
+		wantErr: true,
+		errMsg:  "platform is only valid for gvisor",
 	}, {
 		name: "sandboxClass with configRef",
 		mutate: func(wp *WorkerPool) {
@@ -336,21 +361,33 @@ func TestWorkerPoolReservedMetadataUpdate(t *testing.T) {
 	}
 }
 
-// TestWorkerPoolSandboxClassesUpdate verifies that the names in
-// spec.sandboxClasses cannot change after creation, while the rest of an
-// entry can.
+// The class and execution platform are fixed at creation. The config can change.
 func TestWorkerPoolSandboxClassesUpdate(t *testing.T) {
 	ctx := context.Background()
 	tests := []struct {
-		name    string
-		mutate  func(*WorkerPool)
-		wantErr string
+		name     string
+		platform *string
+		mutate   func(*WorkerPool)
+		wantErr  string
 	}{{
 		name: "change the sandbox class",
 		mutate: func(wp *WorkerPool) {
 			wp.Spec.SandboxClasses[0].Name = SandboxClassMicroVM
 		},
 		wantErr: "sandboxClasses names are immutable",
+	}, {
+		name: "switch an existing pool to kvm",
+		mutate: func(wp *WorkerPool) {
+			wp.Spec.SandboxClasses[0].Platform = ptr.To("kvm")
+		},
+		wantErr: "the gVisor platform is immutable",
+	}, {
+		name:     "remove kvm from an existing pool",
+		platform: ptr.To("kvm"),
+		mutate: func(wp *WorkerPool) {
+			wp.Spec.SandboxClasses[0].Platform = nil
+		},
+		wantErr: "the gVisor platform is immutable",
 	}, {
 		name: "set configRef",
 		mutate: func(wp *WorkerPool) {
@@ -367,7 +404,7 @@ func TestWorkerPoolSandboxClassesUpdate(t *testing.T) {
 				Spec: WorkerPoolSpec{
 					Replicas:       1,
 					WorkerImage:    "example.com/worker:latest",
-					SandboxClasses: []WorkerPoolSandboxClass{{Name: SandboxClassGvisor}},
+					SandboxClasses: []WorkerPoolSandboxClass{{Name: SandboxClassGvisor, Platform: tt.platform}},
 				},
 			}
 			if err := k8sClient.Create(ctx, wp); err != nil {

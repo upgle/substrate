@@ -39,6 +39,31 @@ import (
 	"go.ate.dev/substrate/internal/resources"
 )
 
+func TestCheckPlatform(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing")
+	regular := filepath.Join(t.TempDir(), "kvm")
+	if err := os.WriteFile(regular, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, platform, path string
+		wantErr              bool
+	}{
+		{"systrap without KVM", "systrap", missing, false},
+		{"non-KVM character device", "kvm", os.DevNull, true},
+		{"KVM missing device", "kvm", missing, true},
+		{"KVM regular file", "kvm", regular, true},
+		{"unknown", "ptrace", os.DevNull, true},
+		{"empty", "", os.DevNull, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := checkPlatform(tc.platform, tc.path); (err != nil) != tc.wantErr {
+				t.Errorf("checkPlatform(%q, %q) = %v, wantErr %t", tc.platform, tc.path, err, tc.wantErr)
+			}
+		})
+	}
+}
+
 // Every RPC with a request body rejects an empty one before touching any
 // state: the generated validators run first in each handler.
 func TestRPCsRejectInvalidRequests(t *testing.T) {

@@ -111,7 +111,7 @@ func mustFlagStore(t *testing.T) *flagStore {
 	if err := os.WriteFile(cfgPath, []byte(testFlagsJSON), 0o600); err != nil {
 		t.Fatalf("failed to write test flags.json: %v", err)
 	}
-	store, err := newFlagStore(t.Context(), cfgPath)
+	store, err := newFlagStore(t.Context(), cfgPath, false)
 	if err != nil {
 		t.Fatalf("newFlagStore(%s) failed: %v", cfgPath, err)
 	}
@@ -231,6 +231,22 @@ func TestCommandCapsGOMAXPROCS(t *testing.T) {
 	}
 	if !slices.Contains(cmd.Env, "ATE_TEST_INHERITED=1") {
 		t.Error("command environment lost the worker's other variables")
+	}
+}
+
+func TestKVMPlatformArgs(t *testing.T) {
+	store, err := newFlagStore(t.Context(), "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &runsc{actorDirs: testActorDirs, flags: store, enableCoreTags: true}
+	for _, cmd := range []string{"create", "start", "checkpoint", "fscheckpoint", "restore", "wait", "state", "kill", "delete"} {
+		t.Run(cmd, func(t *testing.T) {
+			want := []string{"--platform=kvm", "--enable-core-tags", "-root", runscStateDir(testActorDirs), cmd, "app"}
+			if got := r.buildArgs(cmd, "app"); !slices.Equal(got, want) {
+				t.Errorf("buildArgs(%q) = %v, want %v", cmd, got, want)
+			}
+		})
 	}
 }
 

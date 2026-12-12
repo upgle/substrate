@@ -26,6 +26,10 @@ The `WorkerPool` defines the pool of physical "warm" compute capacity. It manage
 | `sandboxClasses` | `[]WorkerPoolSandboxClass` | **Required.** The sandbox runtime families the pool runs; exactly one entry today. Each entry has `name` (**required**, `gvisor` or `microvm`, immutable), which drives the worker pod shape (e.g. KVM device mounts, node placement), and `configRef.name` (optional), which names a cluster-scoped [`SandboxConfig`](#3-sandboxconfig-the-sandbox-itself) of the same class. Without `configRef`, the pool uses the class default (see [Class default](#class-default)). The controller records the result in `status.sandboxClasses`. The sandbox binaries an actor boots with come from the `SandboxConfig` the pool of its assigned worker resolved. |
 | `template` | `WorkerPoolPodTemplate` | **Optional.** Metadata, scheduling, and resource settings for worker workloads. |
 
+For `name: gvisor`, the optional `spec.sandboxClasses[].platform` selects
+`systrap` (default) or `kvm`. The platform is immutable. New KVM pools
+require the [gVisor platform preview](sandbox-classes.md#gvisor-platform).
+
 #### `WorkerPoolPodTemplate` (`spec.template`)
 
 | Field | Type | Workload mapping |
