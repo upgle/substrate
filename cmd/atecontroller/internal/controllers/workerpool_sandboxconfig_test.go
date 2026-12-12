@@ -43,6 +43,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	atev1 "go.ate.dev/substrate/api/infra/k8s/ate/v1"
+	"go.ate.dev/substrate/internal/preview"
 )
 
 // testGvisorDefault is the gvisor class default TestMain creates.
@@ -2144,6 +2145,52 @@ func TestEveryClassHasConfig(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An orphaned Deployment must not let an unresolved pool bypass the preview.
+func TestGVisorKVMPreview(t *testing.T) {
+	t.Parallel()
+	scheme := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := atev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	wp := makeWorkerPool("pool", "default", 3, "worker:v1")
+	wp.Spec.SandboxClasses[0].Platform = ptr.To("kvm")
+	dep := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: wp.Name, Namespace: wp.Namespace},
+		Spec:       appsv1.DeploymentSpec{Replicas: ptr.To[int32](1)},
+	}
+	sc := makeSandboxConfig("def", atev1.SandboxClassGvisor, true)
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(wp, dep, sc).WithStatusSubresource(wp).Build()
+	r := &WorkerPoolReconciler{Client: c, APIReader: c, Recorder: events.NewFakeRecorder(10)}
+	req := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(wp)}
+	check := func(wantReplicas int32, reason string) {
+		t.Helper()
+		if _, err := r.Reconcile(t.Context(), req); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Get(t.Context(), req.NamespacedName, wp); err != nil {
+			t.Fatal(err)
+		}
+		status := sandboxClassStatus(wp, atev1.SandboxClassGvisor)
+		if status == nil || len(status.Conditions) != 1 || status.Conditions[0].Reason != reason {
+			t.Fatalf("status = %+v, want reason %s", status, reason)
+		}
+		if err := c.Get(t.Context(), req.NamespacedName, dep); err != nil {
+			t.Fatal(err)
+		}
+		if got := ptr.Deref(dep.Spec.Replicas, 0); got != wantReplicas {
+			t.Fatalf("got %d replicas, want %d", got, wantReplicas)
+		}
+	}
+	check(1, atev1.WorkerPoolReasonPreviewDisabled)
+	r.PreviewGates = []string{string(preview.GateGVisorKVMPlatform)}
+	check(3, atev1.WorkerPoolReasonResolved)
+	r.PreviewGates = nil
+	check(3, atev1.WorkerPoolReasonResolved)
 }
 
 // TestReconcileAppliesExistingDeploymentFirst verifies that a pool with a

@@ -27,6 +27,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 	"sync"
 
 	"go.ate.dev/substrate/internal/ateworker/register"
@@ -82,6 +84,20 @@ func parseFlagConfig(data []byte) (*flagConfig, error) {
 	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
 		return nil, errors.New("invalid flags JSON: unexpected trailing tokens")
 	}
+	// The worker registers snapshot compatibility once, so a flags reload
+	// must not switch the platform for any command.
+	isPlatform := func(arg string) bool {
+		name, _, _ := strings.Cut(arg, "=")
+		return name == "-platform" || name == "--platform"
+	}
+	if slices.ContainsFunc(cfg.GlobalFlags, isPlatform) {
+		return nil, errors.New("only the worker can set --platform")
+	}
+	for cmd, flags := range cfg.Commands {
+		if slices.ContainsFunc(flags.GlobalFlags, isPlatform) || slices.ContainsFunc(flags.SubcommandFlags, isPlatform) {
+			return nil, fmt.Errorf("%s: only the worker can set --platform", cmd)
+		}
+	}
 	return &cfg, nil
 }
 
@@ -102,7 +118,8 @@ func loadFlagsFile(path string) (*flagConfig, error) {
 // its backing file to reload changes asynchronously without file I/O on the hot
 // path.
 type flagStore struct {
-	path string
+	path   string
+	useKVM bool // Fixed for the lifetime of the worker.
 
 	mu  sync.RWMutex
 	cfg *flagConfig
@@ -114,10 +131,11 @@ type flagStore struct {
 // newFlagStore creates an empty store if path is empty, or reads path once to
 // populate the initial configuration and starts watching it for changes until
 // ctx is cancelled.
-func newFlagStore(ctx context.Context, path string) (*flagStore, error) {
+func newFlagStore(ctx context.Context, path string, useKVM bool) (*flagStore, error) {
 	if path == "" {
 		return &flagStore{
-			cfg: &flagConfig{},
+			useKVM: useKVM,
+			cfg:    &flagConfig{},
 		}, nil
 	}
 
@@ -129,8 +147,9 @@ func newFlagStore(ctx context.Context, path string) (*flagStore, error) {
 
 	changes := register.WatchFilePath(ctx, cleanPath)
 	store := &flagStore{
-		path: cleanPath,
-		cfg:  cfg,
+		path:   cleanPath,
+		useKVM: useKVM,
+		cfg:    cfg,
 	}
 	go store.watchLoop(ctx, changes)
 	return store, nil

@@ -52,8 +52,7 @@ const registerTimeout = 30 * time.Second
 // Extended resource names advertised by atelet and requested by worker pods.
 // Both sides import these so the strings cannot drift apart.
 const (
-	// ResourceKVM grants /dev/kvm, which the micro-VM runtime needs to create a
-	// VM (cloud-hypervisor fails with EPERM on VmCreate without it).
+	// ResourceKVM grants /dev/kvm to microVM and KVM-backed gVisor workers.
 	ResourceKVM = "ate.dev/kvm"
 )
 

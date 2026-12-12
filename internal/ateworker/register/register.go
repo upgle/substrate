@@ -192,16 +192,20 @@ func buildRuntimesRequest(epoch int64, class *sandboxruntimes.Class, workerAttrs
 	}
 }
 
-// setActorOverhead reports a copy of overhead on every runtime in req. The
-// restorable runtimes run under this worker too, so they cost it the same.
-func setActorOverhead(req *ateletpb.SetWorkerSandboxRuntimesRequest, overhead *ateletpb.RuntimeOverhead) {
-	if overhead == nil {
-		return
+// The same worker runs both the default and the restorable runtimes.
+func (cfg *ReportConfig) applyRuntimeSettings(req *ateletpb.SetWorkerSandboxRuntimesRequest) {
+	apply := func(rt *ateletpb.WorkerSandboxRuntime) {
+		if cfg.RuntimeSchemaVersion != "" {
+			rt.Version.SchemaVersion = cfg.RuntimeSchemaVersion
+		}
+		if cfg.ActorOverhead != nil {
+			rt.ActorOverhead = proto.CloneOf(cfg.ActorOverhead)
+		}
 	}
 	for _, c := range req.GetSandboxClasses() {
-		c.GetDefaultRuntime().ActorOverhead = proto.CloneOf(overhead)
+		apply(c.GetDefaultRuntime())
 		for _, rt := range c.GetRestorableRuntimes() {
-			rt.ActorOverhead = proto.CloneOf(overhead)
+			apply(rt)
 		}
 	}
 }
@@ -254,6 +258,9 @@ type ReportConfig struct {
 	// RuntimeAttributes identify process-level compatibility requirements on
 	// every runtime.
 	RuntimeAttributes sandboxruntimes.Attributes
+	// RuntimeSchemaVersion applies to all runtimes this worker reports.
+	// An empty value uses hardware.SchemaVersionV1.
+	RuntimeSchemaVersion string
 	// Capabilities lists the opaque snapshot capability tokens this worker can
 	// restore for SandboxClass. Unset emits nil on the wire.
 	Capabilities []string
@@ -483,7 +490,7 @@ func (r *reconciler) sync(ctx context.Context) (retry bool, err error) {
 		return false, nil
 	}
 	req := buildRuntimesRequest(r.epoch, class, r.cfg.RuntimeAttributes, r.cfg.Capabilities)
-	setActorOverhead(req, r.cfg.ActorOverhead)
+	r.cfg.applyRuntimeSettings(req)
 	if proto.Equal(req, r.reported) {
 		return false, nil
 	}

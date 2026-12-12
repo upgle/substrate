@@ -27,6 +27,11 @@ const (
 	// SchemaVersionV1 is the initial compatibility schema version.
 	SchemaVersionV1 = "v1"
 
+	// SchemaVersionGVisorKVM keeps memory snapshots on the same gVisor
+	// platform. A new attribute alone would let KVM restore systrap snapshots
+	// taken before the attribute was added.
+	SchemaVersionGVisorKVM = "v1-gvisor-kvm"
+
 	// AttrActorIPFamilies identifies the address families configured in a
 	// microVM guest network.
 	AttrActorIPFamilies = "actor_ip_families"

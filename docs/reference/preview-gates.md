@@ -60,6 +60,14 @@ Integrates Agent Substrate with Container Storage Interface (CSI) drivers to dyn
 - Version: introduced in v1.0 (off by default).
 - Docs: [CSI Volumes](../guides/csi-volumes.md), [Deploying CSI Drivers](../guides/csi-deployment.md)
 
+### `GVisorKVMPlatform`
+
+Allows new gVisor WorkerPools to select the KVM platform with `spec.sandboxClasses[].platform: kvm`.
+
+- Enable: `--preview=GVisorKVMPlatform` on the server (no client opt-in required).
+- Version: introduced in v1.2 (off by default).
+- Docs: [gVisor platform](sandbox-classes.md#gvisor-platform)
+
 ### `GoldenEgressPolicy`
 
 Lets an `ActorTemplate` define outbound network rules (`golden_egress_policy`) for the temporary golden actor while building its golden snapshot, without granting that network access to actors at runtime.

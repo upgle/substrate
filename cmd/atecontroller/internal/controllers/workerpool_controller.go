@@ -41,6 +41,7 @@ import (
 	atev1 "go.ate.dev/substrate/api/infra/k8s/ate/v1"
 	"go.ate.dev/substrate/internal/ateattr"
 	"go.ate.dev/substrate/internal/installdefaults"
+	"go.ate.dev/substrate/internal/preview"
 )
 
 const (
@@ -167,6 +168,23 @@ func (r *WorkerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 func (r *WorkerPoolReconciler) reconcileWorkerPool(ctx context.Context, wp *atev1.WorkerPool) error {
 	log := log.FromContext(ctx)
 	log.Info("Reconciling worker pool")
+
+	// Check before applying even an existing Deployment. The platform is
+	// immutable, so pools already resolved can keep restoring their actors.
+	if wp.Spec.UsesGVisorKVM() && wp.ResolvedSandboxConfig() == "" && !slices.Contains(r.PreviewGates, string(preview.GateGVisorKVMPlatform)) {
+		blocked := sandboxClassStatusFor(wp, atev1.SandboxClassGvisor, nil, metav1.Condition{
+			Type:    atev1.WorkerPoolSandboxClassConditionResolved,
+			Status:  metav1.ConditionFalse,
+			Reason:  atev1.WorkerPoolReasonPreviewDisabled,
+			Message: fmt.Sprintf("platform kvm requires --preview=%s", preview.GateGVisorKVMPlatform),
+		})
+		prev := wp.Status.SandboxClasses
+		if err := r.syncStatus(ctx, wp, nil, []atev1.WorkerPoolSandboxClassStatus{blocked}); err != nil {
+			return err
+		}
+		r.recordSandboxConfigEvents(wp, prev, wp.Status.SandboxClasses)
+		return nil
+	}
 
 	existing := &appsv1.Deployment{}
 	if err := r.Get(ctx, types.NamespacedName{Name: wp.Name, Namespace: wp.Namespace}, existing); err != nil {

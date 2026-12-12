@@ -385,6 +385,13 @@ func TestBestRuntime(t *testing.T) {
 	stamp := func(class string, c *ateapi.VersionedSandboxCompat) *ateapi.ActorSandboxRuntime {
 		return &ateapi.ActorSandboxRuntime{SandboxClass: class, Version: c}
 	}
+	gvisor := func(rt *ateapi.WorkerSandboxRuntime) *ateapi.WorkerStatus {
+		return &ateapi.WorkerStatus{SandboxClasses: []*ateapi.WorkerSandboxClass{{
+			SandboxClass: "gvisor", DefaultRuntime: rt,
+		}}}
+	}
+	kvm := proto.CloneOf(def)
+	kvm.Version.SchemaVersion = SchemaVersionGVisorKVM
 
 	for _, tc := range []struct {
 		name         string
@@ -427,6 +434,27 @@ func TestBestRuntime(t *testing.T) {
 			snap:         stamp("microvm", compat("gone")),
 			wantRuntime:  def,
 			wantFidelity: ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_ROOTFS,
+		},
+		{
+			name:         "gVisor KVM restores systrap files without memory",
+			status:       gvisor(kvm),
+			snap:         stamp("gvisor", def.Version),
+			wantRuntime:  kvm,
+			wantFidelity: ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_ROOTFS,
+		},
+		{
+			name:         "gVisor systrap restores KVM files without memory",
+			status:       gvisor(def),
+			snap:         stamp("gvisor", kvm.Version),
+			wantRuntime:  def,
+			wantFidelity: ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_ROOTFS,
+		},
+		{
+			name:         "gVisor KVM restores KVM memory",
+			status:       gvisor(kvm),
+			snap:         stamp("gvisor", kvm.Version),
+			wantRuntime:  kvm,
+			wantFidelity: ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY,
 		},
 		{
 			name:         "different sandbox class returns nil and UNSPECIFIED",
