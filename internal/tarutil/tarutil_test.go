@@ -857,8 +857,8 @@ func TestCreateDoesNotFollowSwappedDir(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The skip callback runs after the walk listed "d" as a directory and
-	// before it is read: swap it for a symlink to outside there.
+	// Swap "d" for a symlink to outside after the walk lists its name
+	// and before it reads the directory.
 	swap := func(rel string) bool {
 		if rel == "d" {
 			if err := os.RemoveAll(filepath.Join(src, "d")); err != nil {
