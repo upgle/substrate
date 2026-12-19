@@ -42,7 +42,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -244,26 +243,11 @@ func writeTree(ctx context.Context, tw *tar.Writer, srcDir string, skip SkipFunc
 	// under, so later links become tar hardlink entries instead of copies.
 	linked := map[inodeKey]string{}
 
-	return fs.WalkDir(root.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
+	return walkTree(root, ".", skip, func(rel string, info os.FileInfo) error {
 		if rel == "." && !includeRoot {
 			return nil
 		}
-		if rel != "." && skip != nil && skip(rel) {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
 		path := filepath.Join(srcDir, rel)
-
-		// Not d.Info(): that re-stats by full path, outside the root.
-		info, err := root.Lstat(rel)
-		if err != nil {
-			return err
-		}
 
 		// Skipped before the header is built, because archive/tar cannot
 		// represent a socket at all. A socket carries no data and is meaningless
@@ -282,6 +266,7 @@ func writeTree(ctx context.Context, tw *tar.Writer, srcDir string, skip SkipFunc
 
 		link := ""
 		if info.Mode()&os.ModeSymlink != 0 {
+			var err error
 			if link, err = root.Readlink(rel); err != nil {
 				return fmt.Errorf("reading symlink %q: %w", path, err)
 			}
@@ -359,6 +344,39 @@ func writeTree(ctx context.Context, tw *tar.Writer, srcDir string, skip SkipFunc
 			return fmt.Errorf("unsupported file type %v at %q", info.Mode().Type(), path)
 		}
 	})
+}
+
+// walkTree visits each entry before its children, in lexical order. Read
+// names through root because root.FS() rejects non-UTF-8 paths that Linux
+// and tar allow.
+func walkTree(root *os.Root, rel string, skip SkipFunc, visit func(string, os.FileInfo) error) error {
+	if rel != "." && skip != nil && skip(rel) {
+		return nil
+	}
+	info, err := root.Lstat(rel)
+	if err != nil {
+		return err
+	}
+	if err := visit(rel, info); err != nil || !info.IsDir() {
+		return err
+	}
+
+	dir, err := root.OpenFile(rel, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
+	}
+	names, err := dir.Readdirnames(-1)
+	dir.Close()
+	if err != nil {
+		return err
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if err := walkTree(root, filepath.Join(rel, name), skip, visit); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // openRegular opens name under root for reading without following a symlink

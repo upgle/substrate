@@ -17,15 +17,88 @@
 package tarutil
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"golang.org/x/sys/unix"
 )
+
+func TestRoundTripNonUTF8Names(t *testing.T) {
+	const dir = "\xba\xb8\xb0\xed\xbc\xad" // "보고서" in CP949
+	src := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(src, dir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		dir + "/sub/\xff.txt": "nested",
+		dir + "/a.txt":        "inside",
+		"z.txt":               "outside",
+	}
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(src, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Create siblings out of both forward and reverse lexical order.
+	if err := os.Mkdir(filepath.Join(src, dir, "empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	tarPath := filepath.Join(t.TempDir(), "out.tar")
+	if err := CreateWithRoot(t.Context(), tarPath, src); err != nil {
+		t.Fatalf("CreateWithRoot: %v", err)
+	}
+	f, err := os.Open(tarPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	tr := tar.NewReader(f)
+	var names []string
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, hdr.Name)
+	}
+	wantNames := []string{
+		"./",
+		"z.txt",
+		dir + "/",
+		dir + "/a.txt",
+		dir + "/empty/",
+		dir + "/sub/",
+		dir + "/sub/\xff.txt",
+	}
+	if !slices.Equal(names, wantNames) {
+		t.Errorf("archive entries = %q, want %q", names, wantNames)
+	}
+
+	dst := t.TempDir()
+	if err := Extract(tarPath, dst); err != nil {
+		t.Fatalf("Extract: %v", err)
+	}
+	for name, want := range files {
+		got, err := os.ReadFile(filepath.Join(dst, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != want {
+			t.Errorf("%q contains %q, want %q", name, got, want)
+		}
+	}
+}
 
 func TestCreateKeepsArchiveCached(t *testing.T) {
 	src := t.TempDir()
